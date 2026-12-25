@@ -110,13 +110,26 @@ async def rox_chat(request: Request):
             "Share 2 quick details about what you need (or drop your WhatsApp, Instagram, or Gmail so we can send a preview)."
         )
 
-    lines = [f"ROX LEAD · {issue[:60]}", f"Message: {msg}"]
+    lines = [
+        f"ROX CHAT · {issue[:56]}",
+        f"Session: {str(payload.get('sessionId', 'web'))[:16]} | Turn: {max(1, len([h for h in history if isinstance(h, dict) and h.get('role') == 'user']))}",
+    ]
     if details:
         lines.append(f"Details: {details}")
     if contact and contact != "Not shared yet":
         lines.append(f"Send via: {channel} -> {contact}")
-    lines.append(f"Rox replied: {reply}")
-    clean_text = "\n".join(lines)[:3800]
+    lines.append("--- FULL CONVERSATION ---")
+    for h in (history or [])[-16:]:
+        if not isinstance(h, dict):
+            continue
+        who = "Client" if h.get("role") == "user" else "Rox"
+        txt = str(h.get("text", "")).strip()
+        if txt:
+            lines.append(f"{who}: {txt}")
+    if not (history and isinstance(history[-1], dict) and history[-1].get("role") == "user" and str(history[-1].get("text", "")).strip() == msg):
+        lines.append(f"Client: {msg}")
+    lines.append(f"Rox: {reply}")
+    clean_text = "\n".join(lines)[:3850]
 
     lead_sent = False
     drop_id = ""
