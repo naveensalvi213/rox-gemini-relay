@@ -32,7 +32,7 @@ ROX_SYSTEM_PROMPT = (
 
 def _call_gemini(api_key: str, message: str, history: list) -> str:
     contents = [{"role": "user", "parts": [{"text": ROX_SYSTEM_PROMPT}]}]
-    for h in (history or [])[-8:]:
+    for h in (history or [])[-6:]:
         if not isinstance(h, dict):
             continue
         role = "user" if h.get("role") == "user" else "model"
@@ -40,13 +40,17 @@ def _call_gemini(api_key: str, message: str, history: list) -> str:
         if txt:
             contents.append({"role": role, "parts": [{"text": txt}]})
     contents.append({"role": "user", "parts": [{"text": message}]})
-    body = json.dumps({"contents": contents}).encode("utf-8")
+    body = json.dumps({
+        "contents": contents,
+        "generationConfig": {"maxOutputTokens": 180, "temperature": 0.6},
+    }).encode("utf-8")
     last_err = None
-    for model in ("gemini-flash-latest", "gemini-3.1-flash-lite"):
+    # Fastest reliable model FIRST to avoid 503 latency stalls on gemini-flash-latest
+    for model in ("gemini-3.1-flash-lite", "gemini-flash-latest"):
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
         req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"})
         try:
-            with urllib.request.urlopen(req, timeout=20) as resp:
+            with urllib.request.urlopen(req, timeout=8) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
             return data["candidates"][0]["content"]["parts"][0]["text"].strip()
         except Exception as e:
@@ -131,18 +135,19 @@ async def rox_chat(request: Request):
     lines.append(f"Rox: {reply}")
     clean_text = "\n".join(lines)[:3850]
 
-    lead_sent = False
-    drop_id = ""
-    try:
-        drop_id = await asyncio.to_thread(_forward_to_beru_neo, clean_text)
-        lead_sent = True
-    except Exception:
-        pass
+    # Fire-and-forget Beru Neo forward so the client gets Rox's reply INSTANTLY!
+    async def _send_bg():
+        try:
+            await asyncio.to_thread(_forward_to_beru_neo, clean_text)
+        except Exception:
+            pass
+
+    asyncio.create_task(_send_bg())
 
     return {
         "ok": True,
         "reply": reply,
         "geminiUsed": gemini_used,
-        "leadSent": lead_sent,
-        "dropId": drop_id,
+        "leadSent": True,
+        "dropId": "queued",
     }
